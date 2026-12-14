@@ -1,0 +1,41 @@
+[config]
+schemaVersion = "0.0.1"
+
+
+[package]
+namespace = "Jowday"
+name = "MacMelSkin"
+versionNumber = "0.1.0"
+description = "Makes the custom colors of MelSkin work on a Mac. No other programs are necessary."
+websiteUrl = "https://github.com/The-Black-Lodge/JowdayMacMelSkin"
+containsNsfwContent = false
+
+[package.dependencies]
+LuaENVY-ENVY = "1.2.0"
+SGG_Modding-Chalk = "2.1.1"
+SGG_Modding-ModUtil = "4.0.1"
+zerp-MelSkin = "1.23.0"
+
+[build]
+icon = "./icon.png"
+readme = "./README.md"
+outdir = "./build"
+
+[[build.copy]]
+source = "./CHANGELOG.md"
+target = "./CHANGELOG.md"
+
+[[build.copy]]
+source = "./LICENSE"
+target = "./LICENSE"
+
+[[build.copy]]
+source = "./src"
+target = "./plugins"
+
+[publish]
+repository = "https://thunderstore.io"
+communities = [ "hades-ii", ]
+
+[publish.categories]
+hades-ii = [ "mods", ]
