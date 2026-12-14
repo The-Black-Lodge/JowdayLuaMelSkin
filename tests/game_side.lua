@@ -1,22 +1,53 @@
 -- Tests src/main.lua and src/reload_colors.lua with a stand-in for the game: lua5.2 tests/game_side.lua MELSKIN-DATA-COPY
 -- It replaces zerp-MelSkinCustom.pkg in that folder, so use a copy of MelSkin's plugins_data folder.
--- The folder must have the name zerp-MelSkin.
+-- The folder must have the name zerp-MelSkin. The cache files go in the folder that contains it, and the test deletes them.
 local data = arg[1]
 assert(data:match("/zerp%-MelSkin$"), "the folder must have the name zerp-MelSkin")
 local root = arg[0]:match("^(.*)/tests/[^/]*$") or "."
 local package_file = data .. "/zerp-MelSkinCustom.pkg"
 
-local function size()
-    local file = io.open(package_file, "rb")
-    local bytes = file:seek("end")
+local parent = data:match("^(.*)/[^/]*$")
+
+local function read(path)
+    local file = io.open(path, "rb")
+    if not file then return nil end
+    local bytes = file:read("*a")
     file:close()
     return bytes
 end
-local function make_old()
-    local file = io.open(package_file, "wb")
-    file:write("old")
+local function write(path, bytes)
+    local file = assert(io.open(path, "wb"))
+    file:write(bytes)
     file:close()
 end
+local function size() return #read(package_file) end
+local function make_old() write(package_file, "old") end
+
+-- Adler-32, in the simplest form.
+local function sum(bytes)
+    local a, b = 1, 0
+    for i = 1, #bytes do
+        a = (a + bytes:byte(i)) % 65521
+        b = (b + a) % 65521
+    end
+    return ("%08x"):format(b * 65536 + a)
+end
+
+local PARTS = { "None", "dress", "dress-bright", "hair", "arm" }
+local function cache_file(name) return parent .. "/" .. name .. ".cache" end
+local function package_name(number) return ("package-%02d"):format(number) end
+local function clear_cache()
+    for _, name in ipairs(PARTS) do os.remove(cache_file(name)) end
+    for number = 1, 21 do os.remove(cache_file(package_name(number))) end
+end
+
+-- As in the game, `table` is the one from ENVY. Its `unpack` is very slow for long lists, so the mod must not use it.
+local envy_table = setmetatable({
+    rawunpack = table.unpack,
+    rawconcat = table.concat,
+    unpack = function() error("the slow table.unpack of ENVY") end,
+    concat = function() error("the slow table.concat of ENVY") end,
+}, { __index = table })
 
 -- Loads the mod again with a new stand-in. Returns the things that the tests look at.
 local function start(change)
@@ -33,6 +64,10 @@ local function start(change)
         assert(coroutine.resume(co))
     end
     function game.wait() coroutine.yield() end
+    function game.waitUnmodified(_, tag, persist)
+        assert(tag and persist == true, "the thread must continue when the map changes")
+        coroutine.yield()
+    end
     function game.UnloadPackages(args) t.events[#t.events + 1] = "unload " .. args.Names[1] end
     function game.LoadPackages(args) t.events[#t.events + 1] = "load " .. args.Names[1] end
     function t.run()
@@ -50,30 +85,37 @@ local function start(change)
         return frames
     end
     t.game, t.melskin, t.config = game, melskin, { enabled = true, all_systems = false }
-    t.folder = data:match("^(.*)/[^/]*$")
+    t.folder, t.version = parent, "1.23.0"
     if change then change(t) end
     -- As in the game, the files of the mod share only globals. The local variables of main.lua are not in the other files.
     local env
     local mods = {
-        ["zerp-MelSkin"] = { config = t.melskin_config },
+        ["zerp-MelSkin"] = { config = t.melskin_config, _PLUGIN = { version = t.version } },
         ["LuaENVY-ENVY"] = { auto = function() end },
         ["SGG_Modding-ModUtil"] = { once_loaded = { game = function(work) work() end } },
         ["SGG_Modding-Chalk"] = { auto = function() return t.config end },
         on_all_mods_loaded = function(work) work() end,
     }
     env = setmetatable({
-        _PLUGIN = { guid = "Jowday-MacMelSkin" },
+        _PLUGIN = { guid = "Jowday-MacMelSkin", plugins_data_mod_folder_path = parent },
         public = {},
-        rom = { game = game, mods = mods, path = { combine = function(a, b) return a .. "/" .. b end }, paths = { plugins_data = function() return t.folder end } },
+        table = envy_table,
+        rom = { game = game, mods = mods, path = { combine = function(a, b) return a .. "/" .. b end, create_directory = function() end }, paths = { plugins_data = function() return t.folder end } },
         print = function(text) t.logs[#t.logs + 1] = text end,
         import = function(name) return assert(loadfile(root .. "/src/" .. name, "t", env))() end,
     }, { __index = _G })
     env.import("main.lua")
     t.log = function() return table.concat(t.logs, "\n") end
+    t.apply = function()
+        t.melskin.ReloadCustomTexture()
+        t.run()
+        return read(package_file)
+    end
     return t
 end
 
 -- Apply builds the package in steps, then reloads it.
+clear_cache()
 make_old()
 local t = start()
 assert(size() == 3, "a start with no saved colors must not change the package")
@@ -82,23 +124,119 @@ assert(#t.events == 0 and size() == 3, "the work must not finish in the first fr
 local frames = t.run()
 assert(size() == 350883 and t.old_calls == 0)
 assert(table.concat(t.events, ",") == "unload zerp-MelSkinzerp-MelSkinCustom,load zerp-MelSkinzerp-MelSkinCustom")
+assert(t.log():find("(new)", 1, true))
+local red = read(package_file)
+-- The first version of the mod made this package from the PNG files of MelSkin 1.23.0.
+assert(sum(red) == "27367289", "the package is different from before")
 print("apply: ok, " .. frames .. " frames. " .. t.logs[#t.logs])
 
--- A second Apply stops the first one, and the package is loaded one time.
+local function blue(new) new.melskin_config.dresscolor = { r = 20, g = 30, b = 220 } end
+
+-- A second Apply stops the first one. The package has the second colors, and is loaded one time.
 t = start()
+t.melskin_config.custom_hair_color = false
 t.melskin.ReloadCustomTexture()
+blue(t)
 t.melskin.ReloadCustomTexture()
 t.run()
 assert(#t.events == 2 and not t.log():find("did not change"))
+local blue_package = read(package_file)
+t = start(function(new) blue(new) new.melskin_config.custom_hair_color = false end)
+assert(t.apply() == blue_package and blue_package ~= red)
 print("two fast changes: ok")
 
--- After a MelSkin update, the saved colors are made again, one time.
+-- Cache: the same colors after a new start of the game.
+t = start()
+assert(t.apply() == red and #t.events == 2 and t.log():find("(from the cache)", 1, true))
+print("cache hit: ok. " .. t.logs[#t.logs])
+
+-- Cache: each option that changes the package gives a different key.
+for name, change in pairs({
+    dress = function(c) c.dresscolor.g = 31 end,
+    hair = function(c) c.haircolor.b = 91 end,
+    bright = function(c) c.bright_dress = true end,
+    arm = function(c) c.custom_arm_color = true end,
+    ["no hair"] = function(c) c.custom_hair_color = false end,
+    ["base dress"] = function(c) c.custom_dress_color, c.custom_dress_base = false, "Azure" end,
+}) do
+    t = start(function(new) change(new.melskin_config) end)
+    assert(t.apply() ~= red and t.log():find("(new)", 1, true), name)
+end
+os.remove(cache_file("Azure"))
+print("cache miss: ok")
+
+-- Cache: a damaged file is ignored and made again.
+local function damage(bytes)
+    local middle = math.floor(#bytes / 2)
+    return bytes:sub(1, middle) .. string.char((bytes:byte(middle + 1) + 1) % 256) .. bytes:sub(middle + 2)
+end
+for name, change in pairs({
+    ["one byte"] = damage,
+    ["not complete"] = function(bytes) return bytes:sub(1, 1000) end,
+    ["only the first line"] = function(bytes) return bytes:match("^[^\n]*\n") end,
+    empty = function() return "" end,
+}) do
+    clear_cache()
+    t = start()
+    assert(t.apply() == red)
+    local good = {}
+    for _, part in ipairs(PARTS) do good[part] = read(cache_file(part)) end
+    for number = 1, 20 do
+        local bytes = read(cache_file(package_name(number)))
+        if bytes then write(cache_file(package_name(number)), change(bytes)) end
+    end
+    for part, bytes in pairs(good) do write(cache_file(part), change(bytes)) end
+    t = start()
+    assert(t.apply() == red and t.log():find("(new)", 1, true), name)
+    for part, bytes in pairs(good) do assert(read(cache_file(part)) == bytes, name .. ": " .. part .. " must be made again") end
+    t = start()
+    assert(t.apply() == red and t.log():find("(from the cache)", 1, true), name)
+end
+print("damaged cache: ok")
+
+-- Cache: a new version of MelSkin makes the parts and the package again.
+local old_part = read(cache_file("None"))
+t = start(function(new) new.version = "1.24.0" end)
+assert(t.apply() == red and t.log():find("(new)", 1, true) and read(cache_file("None")) ~= old_part)
+print("new MelSkin version: ok")
+
+-- Cache: the mod does not replace a file that it did not make, and the colors still work.
+clear_cache()
+write(cache_file("None"), "my file")
+write(cache_file(package_name(1)), "my file")
+t = start()
+assert(t.apply() == red and t.apply() == red)
+assert(read(cache_file("None")) == "my file" and read(cache_file(package_name(1))) == "my file")
+assert(read(cache_file(package_name(2))), "the package must use the next name")
+print("files of others: ok")
+
+-- Cache: the number of packages has a limit, and the oldest one goes first.
+clear_cache()
+local cache_module = assert(loadfile(root .. "/src/cache.lua"))()
+local no_pause = function() end
+local cache = cache_module.open(parent, error)
+for number = 1, cache_module.PACKAGES + 1 do assert(cache.save_package("key " .. number, "data " .. number, no_pause)) end
+assert(not cache.load_package("key 1", no_pause) and not read(cache_file(package_name(cache_module.PACKAGES + 1))))
+for number = 2, cache_module.PACKAGES + 1 do assert(cache.load_package("key " .. number, no_pause) == "data " .. number) end
+print("cache limit: ok")
+
+-- Cache: if the files cannot be written, there is one log line, and the result is nil.
+local lines = {}
+cache = cache_module.open(parent .. "/no-such-folder", function(text) lines[#lines + 1] = text end)
+assert(not cache.save("a", "key", "data", no_pause) and not cache.save("b", "key", "data", no_pause))
+assert(#lines == 1 and not cache.load("a", "key", no_pause))
+print("no cache folder: ok")
+
+-- After a MelSkin update, the saved colors are made again in steps, one time, and then loaded.
+clear_cache()
 make_old()
 t = start(function(new) new.melskin.PresetTable.LastApplied = {} end)
-assert(size() == 350883 and #t.events == 0)
-local before = #t.logs
+assert(size() == 3 and #t.events == 0, "the start of the game must not wait for the colors")
+t.run()
+assert(read(package_file) == red and #t.events == 2)
 t = start(function(new) new.melskin.PresetTable.LastApplied = {} end)
-assert(#t.logs == before - 1, "a package that is ready must not be made again")
+t.run()
+assert(#t.events == 0, "a package that is ready must not be made again")
 print("saved colors: ok")
 
 -- A problem gives a log line, not an error, and does not change the package.
@@ -121,3 +259,4 @@ end
 t = start(function(new) new.melskin.ReloadCustomTexture = nil end)
 assert(t.melskin.ReloadCustomTexture == nil and t.log():find("is different", 1, true))
 print("off, Windows, and a different MelSkin: ok")
+clear_cache()

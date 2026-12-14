@@ -4,11 +4,16 @@
 -- (https://github.com/adi1998/MelSkinHelper, MIT) without a program or a library. This file does not use the game,
 -- so tests/ can run it alone.
 
-local byte, char, floor, concat = string.byte, string.char, math.floor, table.concat
-local unpack = table.unpack
+local byte, char, floor = string.byte, string.char, math.floor
+-- In the game, ENVY replaces these two functions of `table` with versions in Lua. The time of its `unpack` grows with the
+-- square of the number of values, which made the first build five times slower. The raw versions are the usual ones.
+local concat, unpack = table.rawconcat or table.concat, table.rawunpack or table.unpack
 
 local SIZE = 512
 local MIPS = 6
+-- Change this number when the same options give a different package, or when the data of a part changes. Then the files
+-- in the cache are not used again.
+local FORMAT = 1
 local function no_pause() end
 
 -- ---- Bytes ----
@@ -80,7 +85,7 @@ local function huffman(lengths, first, last)
 end
 
 local function inflate(data, at, pause)
-    local out, n = {}, 0
+    local out, n, next_pause = {}, 0, 0
     local buffer, have = 0, 0 -- the bits that are read but not used, in a number with 53 exact bits
 
     local function fill()
@@ -142,6 +147,10 @@ local function inflate(data, at, pause)
             local literal_codes = huffman(lengths, 1, literals)
             local distance_codes = huffman(lengths, literals + 1, literals + distances)
             while true do
+                if n >= next_pause then
+                    pause()
+                    next_pause = n + 8192
+                end
                 local value = symbol(literal_codes)
                 if value < 256 then
                     n = n + 1
@@ -209,7 +218,7 @@ local function read_png(data, pause)
         end
         rows[y + 1] = to_text(row, stride)
         above = row
-        if y % 32 == 31 then pause() end
+        if y % 4 == 3 then pause() end
     end
     return concat(rows)
 end
@@ -259,43 +268,20 @@ local function hue_shift(degrees)
     end
 end
 
--- Puts a layer on the image. `recolor` changes each color of the layer first.
-local function add_layer(image, layer, recolor, pause)
-    for at = 1, SIZE * SIZE * 4, 4 do
-        local r, g, b, a = byte(layer, at, at + 3)
-        if a > 0 then
-            r, g, b = recolor(r, g, b)
-            local below = image[at + 3] * (255 - a)
-            local total = a * 255 + below
-            local over, under = a * 255 / total, below / total
-            image[at] = floor(r * over + image[at] * under + 0.5)
-            image[at + 1] = floor(g * over + image[at + 1] * under + 0.5)
-            image[at + 2] = floor(b * over + image[at + 2] * under + 0.5)
-            image[at + 3] = floor(total / 255 + 0.5)
-        end
-        if at % 65536 == 1 then pause() end
-    end
-end
-
 -- ---- Texture ----
 
 -- Compresses one block of 4 x 4 pixels as BC7 mode 6: two end colors, and for each pixel a step from 0 to 15 between
--- them. `at` is the position of the first pixel, and `stride` is the length of a row.
-local function encode_block(image, at, stride)
+-- them. `p` has the 64 values of the block.
+local function encode_block(p)
     -- The smallest and largest value of each channel.
-    local r0, g0, b0, a0 = image[at], image[at + 1], image[at + 2], image[at + 3]
+    local r0, g0, b0, a0 = p[1], p[2], p[3], p[4]
     local r1, g1, b1, a1 = r0, g0, b0, a0
-    local p, n = {}, 0
-    for row = at, at + stride * 3, stride do
-        for i = row, row + 12, 4 do
-            local r, g, b, a = image[i], image[i + 1], image[i + 2], image[i + 3]
-            if r < r0 then r0 = r elseif r > r1 then r1 = r end
-            if g < g0 then g0 = g elseif g > g1 then g1 = g end
-            if b < b0 then b0 = b elseif b > b1 then b1 = b end
-            if a < a0 then a0 = a elseif a > a1 then a1 = a end
-            p[n + 1], p[n + 2], p[n + 3], p[n + 4] = r, g, b, a
-            n = n + 4
-        end
+    for i = 5, 61, 4 do
+        local r, g, b, a = p[i], p[i + 1], p[i + 2], p[i + 3]
+        if r < r0 then r0 = r elseif r > r1 then r1 = r end
+        if g < g0 then g0 = g elseif g > g1 then g1 = g end
+        if b < b0 then b0 = b elseif b > b1 then b1 = b end
+        if a < a0 then a0 = a elseif a > a1 then a1 = a end
     end
     local low, high = { r0, g0, b0, a0 }, { r1, g1, b1, a1 }
 
@@ -349,37 +335,6 @@ local function encode_block(image, at, stride)
     return char(unpack(bytes))
 end
 
--- Makes an image with half the width and height. Each pixel is the mean of four pixels.
-local function half(image, size)
-    local out, n, stride = {}, 0, size * 4
-    for y = 0, size - 2, 2 do
-        for at = y * stride + 1, y * stride + stride, 8 do
-            for i = at, at + 3 do
-                n = n + 1
-                out[n] = floor((image[i] + image[i + 4] + image[i + stride] + image[i + stride + 4] + 2) / 4)
-            end
-        end
-    end
-    return out
-end
-
-local function encode_texture(image, pause)
-    local parts, size = {}, SIZE
-    for mip = 1, MIPS do
-        for y = 0, size - 4, 4 do
-            for x = 0, size - 4, 4 do
-                parts[#parts + 1] = encode_block(image, (y * size + x) * 4 + 1, size * 4)
-            end
-            pause()
-        end
-        if mip < MIPS then
-            image, size = half(image, size), size / 2
-            pause()
-        end
-    end
-    return concat(parts)
-end
-
 -- ---- Package ----
 
 local function make_package(name, texture)
@@ -394,30 +349,251 @@ local function make_package(name, texture)
     return le(0x20000007):reverse() .. "\1" .. le(#lz4):reverse() .. lz4
 end
 
--- ---- The full job ----
+-- ---- Blocks ----
 
--- options: base (the name of a dress, or nil), dress and hair ({ r, g, b } or nil), bright, arm (degrees or nil).
--- read_file(name) returns the bytes of a MelSkin file. pause() is called often, so the caller can let the game run.
--- Returns the bytes of the package, and the pixels for the tests.
-local layers = {}
-local function build(options, read_file, pause)
-    pause = pause or no_pause
-    local function layer(name)
-        -- Keep each layer, because the next change of color uses it again. One layer is 1 MB.
-        layers[name] = layers[name] or read_png(read_file(name), pause)
-        return layers[name]
-    end
+-- A layer changes only about one of eight blocks of the texture. So the mod keeps the base dress with its blocks already
+-- compressed, and for each new color it makes only the changed blocks. A block has a number: 0 is the top left block, and
+-- the numbers go along each row.
 
-    local base, image = layer((options.base or "None") .. ".png"), {}
-    for at = 1, #base, 4096 do
-        for i, value in ipairs({ byte(base, at, at + 4095) }) do image[at + i - 1] = value end
+-- Returns the 64 values of one block. `pixels` is an image as text, and `size` is its width.
+local function read_block(pixels, size, number)
+    local across = size / 4
+    local stride = size * 4
+    local at = floor(number / across) * 4 * stride + number % across * 16 + 1
+    local p = { byte(pixels, at, at + 15) }
+    for i = 16, 48, 16 do
+        at = at + stride
+        p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5], p[i + 6], p[i + 7], p[i + 8], p[i + 9], p[i + 10], p[i + 11],
+            p[i + 12], p[i + 13], p[i + 14], p[i + 15], p[i + 16] = byte(pixels, at, at + 15)
     end
-    if options.dress then
-        add_layer(image, layer(options.bright and "dress-bright.png" or "dress.png"), gradient(options.bright and 130 or 110, options.dress), pause)
-    end
-    if options.hair then add_layer(image, layer("hair.png"), gradient(166, options.hair), pause) end
-    if options.arm then add_layer(image, layer("arm.png"), hue_shift(options.arm), pause) end
-    return make_package("zerp-MelSkinCustom\\custom", encode_texture(image, pause)), image
+    return p
 end
 
-return { build = build, to_text = to_text, PACKAGE_SIZE = 350883 }
+-- Makes an image with half the width and height. Each pixel is the mean of four pixels.
+local function half(pixels, size, pause)
+    local rows, stride = {}, size * 4
+    for y = 0, size - 2, 2 do
+        local top = { byte(pixels, y * stride + 1, (y + 1) * stride) }
+        local bottom = { byte(pixels, (y + 1) * stride + 1, (y + 2) * stride) }
+        local out, n = {}, 0
+        for at = 1, stride, 8 do
+            for i = at, at + 3 do
+                n = n + 1
+                out[n] = floor((top[i] + top[i + 4] + bottom[i] + bottom[i + 4] + 2) / 4)
+            end
+        end
+        rows[#rows + 1] = to_text(out, n)
+        if y % 16 == 14 then pause() end
+    end
+    return concat(rows)
+end
+
+-- Makes the data of a base dress: the pixels of all the mips, then the compressed blocks of all the mips.
+local function make_base(png, pause)
+    local pixels, size = read_png(png, pause), SIZE
+    local images, textures = {}, {}
+    for mip = 1, MIPS do
+        local blocks = {}
+        for number = 0, (size / 4) ^ 2 - 1 do
+            blocks[number + 1] = encode_block(read_block(pixels, size, number))
+            if number % 32 == 31 then pause() end
+        end
+        images[mip], textures[mip] = pixels, concat(blocks)
+        if mip < MIPS then pixels, size = half(pixels, size, pause), size / 2 end
+    end
+    return concat(images) .. concat(textures)
+end
+
+-- Makes the data of a layer: for each block that has a visible pixel, its number (2 bytes) and its pixels (64 bytes).
+local LAYER_STEP = 66
+local function make_layer(png, pause)
+    local pixels, parts = read_png(png, pause), {}
+    for number = 0, (SIZE / 4) ^ 2 - 1 do
+        local p = read_block(pixels, SIZE, number)
+        for i = 4, 64, 4 do
+            if p[i] > 0 then
+                parts[#parts + 1] = char(number % 256, floor(number / 256), unpack(p, 1, 64))
+                break
+            end
+        end
+        if number % 128 == 127 then pause() end
+    end
+    return concat(parts)
+end
+
+-- Divides the data of a base dress into the mips.
+local function split_base(data)
+    local base, at = { images = {}, textures = {} }, 1
+    local function take(list, bytes_for_pixel)
+        for mip = 1, MIPS do
+            local length = (SIZE / POW[mip - 1]) ^ 2 * bytes_for_pixel
+            list[mip] = data:sub(at, at + length - 1)
+            at = at + length
+        end
+    end
+    take(base.images, 4)
+    take(base.textures, 1)
+    return base
+end
+
+-- Puts a layer on the blocks. `recolor` changes each color of the layer first. `blocks` gets the blocks that change.
+local function add_layer(blocks, base, layer, recolor, pause)
+    for at = 1, #layer, LAYER_STEP do
+        local low, high = byte(layer, at, at + 1)
+        local number = low + high * 256
+        local p, over_p = blocks[number], { byte(layer, at + 2, at + LAYER_STEP - 1) }
+        if not p then
+            p = read_block(base.images[1], SIZE, number)
+            blocks[number] = p
+        end
+        for i = 1, 61, 4 do
+            local a = over_p[i + 3]
+            if a > 0 then
+                local r, g, b = recolor(over_p[i], over_p[i + 1], over_p[i + 2])
+                local below = p[i + 3] * (255 - a)
+                local total = a * 255 + below
+                local over, under = a * 255 / total, below / total
+                p[i] = floor(r * over + p[i] * under + 0.5)
+                p[i + 1] = floor(g * over + p[i + 1] * under + 0.5)
+                p[i + 2] = floor(b * over + p[i + 2] * under + 0.5)
+                p[i + 3] = floor(total / 255 + 0.5)
+            end
+        end
+        if at % (LAYER_STEP * 64) == 1 then pause() end
+    end
+end
+
+-- Returns the compressed mip of the base dress, with the changed blocks in place of the old ones.
+local function replace_blocks(texture, blocks, numbers, pause)
+    local parts, done = {}, 0
+    for i, number in ipairs(numbers) do
+        parts[#parts + 1] = texture:sub(done * 16 + 1, number * 16)
+        parts[#parts + 1] = encode_block(blocks[number])
+        done = number + 1
+        if i % 32 == 0 then pause() end
+    end
+    parts[#parts + 1] = texture:sub(done * 16 + 1)
+    return concat(parts)
+end
+
+-- Returns the changed blocks of the next mip. `size` is the width of the mip that `blocks` is from, and `next_image` has
+-- the next mip of the base dress. A block becomes one quarter of a block.
+local function half_blocks(blocks, numbers, size, next_image, pause)
+    local out, across = {}, size / 4
+    for i, number in ipairs(numbers) do
+        local p, x, y = blocks[number], number % across, floor(number / across)
+        local target = floor(y / 2) * across / 2 + floor(x / 2)
+        local q = out[target]
+        if not q then
+            q = read_block(next_image, size / 2, target)
+            out[target] = q
+        end
+        local corner = y % 2 * 32 + x % 2 * 8
+        for row = 0, 1 do
+            for column = 0, 1 do
+                local from, to = row * 32 + column * 8, corner + row * 16 + column * 4
+                for c = 1, 4 do
+                    q[to + c] = floor((p[from + c] + p[from + c + 4] + p[from + c + 16] + p[from + c + 20] + 2) / 4)
+                end
+            end
+        end
+        if i % 64 == 0 then pause() end
+    end
+    return out
+end
+
+local function sorted_numbers(blocks)
+    local numbers = {}
+    for number in pairs(blocks) do numbers[#numbers + 1] = number end
+    table.sort(numbers)
+    return numbers
+end
+
+-- ---- The full job ----
+
+-- read_file(name) returns the bytes of a MelSkin file. pause() is called often, so the caller can let the game run.
+-- store (optional) keeps the parts between two starts of the game: store.load(name, pause) returns the data of a part or
+-- nil, and store.save(name, data, pause) keeps it.
+--
+-- A part is the data that make_base or make_layer makes from a PNG file. It does not change with the colors. The mod
+-- keeps each part in memory: 1.7 MB for a base dress, and 0.1 MB for a layer.
+local parts = {}
+local function part(name, make, read_file, pause, store)
+    if not parts[name] then
+        local data = store and store.load(name, pause)
+        if not data then
+            data = make(read_file(name .. ".png"), pause)
+            if store then store.save(name, data, pause) end
+        end
+        parts[name] = make == make_base and split_base(data) or data
+    end
+    return parts[name]
+end
+
+-- options: base (the name of a dress, or nil), dress and hair ({ r, g, b } or nil), bright, arm (degrees or nil).
+-- Returns the name of the base dress, and a list of layers with their names and colors.
+local function plan(options)
+    local layers = {}
+    if options.dress then
+        local name, middle = "dress", 110
+        if options.bright then name, middle = "dress-bright", 130 end
+        layers[#layers + 1] = { name = name, color = concat(options.dress, ","), recolor = gradient(middle, options.dress) }
+    end
+    if options.hair then
+        layers[#layers + 1] = { name = "hair", color = concat(options.hair, ","), recolor = gradient(166, options.hair) }
+    end
+    if options.arm then
+        layers[#layers + 1] = { name = "arm", color = tostring(options.arm), recolor = hue_shift(options.arm) }
+    end
+    return options.base or "None", layers
+end
+
+-- Returns a text that is different for each different package. stamp(name) returns a text that changes with the PNG file.
+local function key(options, stamp)
+    local base, layers = plan(options)
+    local words = { "package", FORMAT, base, stamp(base .. ".png") }
+    for _, layer in ipairs(layers) do
+        words[#words + 1] = layer.name .. "=" .. layer.color
+        words[#words + 1] = stamp(layer.name .. ".png")
+    end
+    return concat(words, " ")
+end
+
+-- Returns the bytes of the package. Also returns a function that gives all the pixels, for the tests.
+local function build(options, read_file, pause, store)
+    pause = pause or no_pause
+    local base_name, layers = plan(options)
+    local base, blocks = part(base_name, make_base, read_file, pause, store), {}
+    for _, layer in ipairs(layers) do
+        add_layer(blocks, base, part(layer.name, make_layer, read_file, pause, store), layer.recolor, pause)
+    end
+
+    local full_size, textures, size = blocks, {}, SIZE
+    for mip = 1, MIPS do
+        local numbers = sorted_numbers(blocks)
+        textures[mip] = replace_blocks(base.textures[mip], blocks, numbers, pause)
+        if mip < MIPS then
+            blocks, size = half_blocks(blocks, numbers, size, base.images[mip + 1], pause), size / 2
+        end
+    end
+    return make_package("zerp-MelSkinCustom\\custom", concat(textures)), function()
+        local rows = {}
+        for number = 0, (SIZE / 4) ^ 2 - 1 do
+            local p = full_size[number] or read_block(base.images[1], SIZE, number)
+            local first = floor(number / (SIZE / 4)) * 4
+            for row = 0, 3 do
+                local line = first + row + 1
+                rows[line] = (rows[line] or "") .. char(unpack(p, row * 16 + 1, row * 16 + 16))
+            end
+        end
+        return concat(rows)
+    end
+end
+
+-- Makes the parts before they are necessary, so the first change of color is quick.
+local function prepare(read_file, pause, store)
+    part("None", make_base, read_file, pause, store)
+    for _, name in ipairs({ "dress", "dress-bright", "hair", "arm" }) do part(name, make_layer, read_file, pause, store) end
+end
+
+return { build = build, prepare = prepare, key = key, FORMAT = FORMAT, PACKAGE_SIZE = 350883 }

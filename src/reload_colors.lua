@@ -4,20 +4,30 @@
 -- except the color package that MelSkin itself replaces each time.
 
 local colormap = import 'colormap.lua'
+local open_cache = import('cache.lua').open
 
 local MELSKIN = "zerp-MelSkin"
 local PACKAGE = MELSKIN .. "zerp-MelSkinCustom"
-local FRAME_TIME = 0.01 -- seconds of work for each frame
+local FRAME_TIME = 0.004 -- seconds of work for each frame
 
 local folder = rom.path.combine(rom.paths.plugins_data(), MELSKIN)
 local package_file = rom.path.combine(folder, "zerp-MelSkinCustom.pkg")
+
+-- os.clock() counts the work of all the threads of the game, so it runs too fast. The mod loader includes LuaSocket,
+-- which has a clock with the real time.
+local socket = rom["socket.core"]
+local now = socket and socket.gettime or os.clock
 
 local function log(text)
     print("[" .. _PLUGIN.guid .. "] " .. text)
 end
 
+local function open_file(name)
+    return io.open(rom.path.combine(folder, name), "rb") or error("cannot open the MelSkin file " .. name, 0)
+end
+
 local function read_file(name)
-    local file = io.open(rom.path.combine(folder, name), "rb") or error("cannot open the MelSkin file " .. name)
+    local file = open_file(name)
     local bytes = file:read("*a")
     file:close()
     return bytes
@@ -46,33 +56,84 @@ local function current_options()
     }
 end
 
-local function build(pause)
-    local start = os.clock()
-    write_package((colormap.build(current_options(), read_file, pause)))
-    log(("The color package is ready. Work time: %.2f s."):format(os.clock() - start))
+-- ---- Cache ----
+
+local cache -- opened by install()
+
+-- This text changes when MelSkin has a new version, or when the user replaces the PNG file with a different one.
+local function stamp(name)
+    local file = open_file(name)
+    local size = file:seek("end")
+    file:close()
+    local plugin = rom.mods[MELSKIN]._PLUGIN
+    return ("%s/%s/%d"):format(name, plugin and plugin.version or "?", size)
 end
 
+local function part_key(name)
+    return "part " .. colormap.FORMAT .. " " .. stamp(name .. ".png")
+end
+local store = {
+    load = function(name, pause) return cache.load(name, part_key(name), pause) end,
+    save = function(name, data, pause) return cache.save(name, part_key(name), data, pause) end,
+}
+
+-- ---- The work ----
+
+local STOP = "newer colors"
 local latest = 0
 
--- Builds the package in small steps, so the game continues to run. If the user changes the colors again before it is
--- complete, the older build stops.
-local function build_and_reload()
+-- Works in small steps, so the game continues to run. If `change` is true, it makes the package with the current colors
+-- and loads it. Then it prepares the parts that the next change needs. If the user changes the colors again before the
+-- work is complete, the older work stops.
+local function start(change)
     latest = latest + 1
     local mine = latest
     game.thread(function()
-        local slice = os.clock()
-        local ok, problem = pcall(build, function()
-            if os.clock() - slice > FRAME_TIME then
-                game.wait(0.001, "MacMelSkin")
-                if mine ~= latest then error("newer colors", 0) end
-                slice = os.clock()
+        local slice, work, longest = now(), 0, 0
+        local began = slice
+        local function count()
+            local spent = now() - slice
+            work, longest = work + spent, math.max(longest, spent)
+        end
+        local function pause()
+            local spent = now() - slice
+            if spent > FRAME_TIME or spent < 0 then -- less than 0: the clock of the computer changed
+                count()
+                -- This wait does not become slower when the game does. `true` keeps the thread when the map changes.
+                game.waitUnmodified(0.001, "MacMelSkin", true)
+                if mine ~= latest then error(STOP, 0) end
+                slice = now()
             end
-        end)
-        if ok then
-            game.UnloadPackages({ Names = { PACKAGE } })
-            game.LoadPackages({ Names = { PACKAGE } })
-        elseif problem ~= "newer colors" then
-            log("The colors did not change: " .. tostring(problem))
+        end
+
+        if change then
+            local key, bytes, made
+            local ok, problem = pcall(function()
+                local options = current_options()
+                key = colormap.key(options, stamp)
+                bytes = cache.load_package(key, pause)
+                if not bytes then
+                    made = true
+                    bytes = colormap.build(options, read_file, pause, store)
+                end
+                write_package(bytes)
+            end)
+            if ok then
+                count()
+                log(("The color package is ready (%s). Work: %.3f s. Real time: %.2f s. Longest step: %.1f ms."):format(
+                    made and "new" or "from the cache", work, now() - began, longest * 1000))
+                game.UnloadPackages({ Names = { PACKAGE } })
+                game.LoadPackages({ Names = { PACKAGE } })
+                slice = now()
+                if made then pcall(cache.save_package, key, bytes, pause) end
+            elseif problem ~= STOP then
+                log("The colors did not change: " .. tostring(problem))
+            end
+        end
+
+        if mine == latest then
+            local ok, problem = pcall(colormap.prepare, read_file, pause, store)
+            if not ok and problem ~= STOP then log("Cannot prepare the colors: " .. tostring(problem)) end
         end
     end)
 end
@@ -99,19 +160,14 @@ function install()
         return
     end
 
-    -- MelSkin uses `true` when it needs the package now and will load it later itself.
-    melskin.ReloadCustomTexture = function(last_applied)
-        if last_applied == true then
-            local ok, problem = pcall(build)
-            if not ok then log("The colors did not change: " .. tostring(problem)) end
-        else
-            build_and_reload()
-        end
-    end
+    local data_folder = _PLUGIN.plugins_data_mod_folder_path
+    rom.path.create_directory(data_folder)
+    cache = open_cache(data_folder, log)
+
+    melskin.ReloadCustomTexture = function() start(true) end
     log("MelSkin now makes its custom colors in Lua.")
 
-    -- MelSkin makes the last colors again after an update, but it does that before this mod is ready.
-    if melskin.PresetTable and melskin.PresetTable["LastApplied"] and package_is_old() then
-        melskin.ReloadCustomTexture(true)
-    end
+    -- MelSkin makes the last colors again after an update, but it does that before this mod is ready. The old package
+    -- stays in use until the new one is complete.
+    start(melskin.PresetTable and melskin.PresetTable["LastApplied"] ~= nil and package_is_old())
 end

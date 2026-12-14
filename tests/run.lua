@@ -25,13 +25,13 @@ local function write_file(name, bytes)
 end
 for pass = 1, 2 do
     local start, before, longest, pauses = os.clock(), os.clock(), 0, 0
-    local package, image = colormap.build(options, read_file, function()
+    local package, pixels = colormap.build(options, read_file, function()
         local now = os.clock()
         longest, before, pauses = math.max(longest, now - before), now, pauses + 1
     end)
     print(("pass %d: %.2f s, longest step %.0f ms, %d steps, %d bytes"):format(pass, os.clock() - start, longest * 1000, pauses, #package))
     assert(#package == colormap.PACKAGE_SIZE)
     write_file("custom.pkg", package)
-    write_file("custom.rgba", colormap.to_text(image, #image))
+    write_file("custom.rgba", pixels())
 end
 print(("memory: %.0f MB"):format(collectgarbage("count") / 1024))
