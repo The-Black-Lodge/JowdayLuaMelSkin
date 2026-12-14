@@ -1,4 +1,4 @@
--- Tests src/reload_colors.lua with a stand-in for the game: lua5.2 tests/game_side.lua MELSKIN-DATA-COPY
+-- Tests src/main.lua and src/reload_colors.lua with a stand-in for the game: lua5.2 tests/game_side.lua MELSKIN-DATA-COPY
 -- It replaces zerp-MelSkinCustom.pkg in that folder, so use a copy of MelSkin's plugins_data folder.
 -- The folder must have the name zerp-MelSkin.
 local data = arg[1]
@@ -52,14 +52,23 @@ local function start(change)
     t.game, t.melskin, t.config = game, melskin, { enabled = true, all_systems = false }
     t.folder = data:match("^(.*)/[^/]*$")
     if change then change(t) end
-    local env = setmetatable({
-        game = game, config = t.config, mods = { ["zerp-MelSkin"] = { config = t.melskin_config } }, _PLUGIN = { guid = "Jowday-MacMelSkin" },
-        rom = { path = { combine = function(a, b) return a .. "/" .. b end }, paths = { plugins_data = function() return t.folder end } },
+    -- As in the game, the files of the mod share only globals. The local variables of main.lua are not in the other files.
+    local env
+    local mods = {
+        ["zerp-MelSkin"] = { config = t.melskin_config },
+        ["LuaENVY-ENVY"] = { auto = function() end },
+        ["SGG_Modding-ModUtil"] = { once_loaded = { game = function(work) work() end } },
+        ["SGG_Modding-Chalk"] = { auto = function() return t.config end },
+        on_all_mods_loaded = function(work) work() end,
+    }
+    env = setmetatable({
+        _PLUGIN = { guid = "Jowday-MacMelSkin" },
+        public = {},
+        rom = { game = game, mods = mods, path = { combine = function(a, b) return a .. "/" .. b end }, paths = { plugins_data = function() return t.folder end } },
         print = function(text) t.logs[#t.logs + 1] = text end,
-        import = function(name) return dofile(root .. "/src/" .. name) end,
+        import = function(name) return assert(loadfile(root .. "/src/" .. name, "t", env))() end,
     }, { __index = _G })
-    assert(loadfile(root .. "/src/reload_colors.lua", "t", env))()
-    env.install()
+    env.import("main.lua")
     t.log = function() return table.concat(t.logs, "\n") end
     return t
 end

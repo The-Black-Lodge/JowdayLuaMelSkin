@@ -33,7 +33,7 @@ end
 
 -- The same choices that MelSkin gives to colormap.exe.
 local function current_options()
-    local melskin = mods[MELSKIN].config
+    local melskin = rom.mods[MELSKIN].config
     local function color(value)
         return { value.r, value.g, value.b }
     end
@@ -94,7 +94,7 @@ function install()
         return
     end
     local melskin = game[MELSKIN]
-    if type(melskin) ~= "table" or type(melskin.ReloadCustomTexture) ~= "function" or not mods[MELSKIN].config then
+    if type(melskin) ~= "table" or type(melskin.ReloadCustomTexture) ~= "function" or not rom.mods[MELSKIN].config then
         log("This version of MelSkin is different. Custom colors are not available.")
         return
     end
