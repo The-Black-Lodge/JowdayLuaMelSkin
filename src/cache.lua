@@ -8,7 +8,7 @@
 
 local byte = string.byte
 
-local MAGIC = "MacMelSkin cache 1"
+local MAGIC = "LuaMelSkin cache 1"
 local PACKAGES = 20 -- the number of complete packages to keep. One is 350 KB.
 
 -- Adler-32. It finds a file that is damaged or not complete.

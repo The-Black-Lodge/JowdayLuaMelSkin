@@ -100,7 +100,7 @@ local function start(change)
             if spent > FRAME_TIME or spent < 0 then -- less than 0: the clock of the computer changed
                 count()
                 -- This wait does not become slower when the game does. `true` keeps the thread when the map changes.
-                game.waitUnmodified(0.001, "MacMelSkin", true)
+                game.waitUnmodified(0.001, "LuaMelSkin", true)
                 if mine ~= latest then error(STOP, 0) end
                 slice = now()
             end
@@ -149,11 +149,6 @@ end
 
 function install()
     if not config.enabled then return end
-    -- A full path on a Mac starts with "/". On Windows it starts with a drive letter.
-    if folder:sub(1, 1) ~= "/" and not config.all_systems then
-        log("This is not a Mac, so MelSkin continues to use colormap.exe.")
-        return
-    end
     local melskin = game[MELSKIN]
     if type(melskin) ~= "table" or type(melskin.ReloadCustomTexture) ~= "function" or not rom.mods[MELSKIN].config then
         log("This version of MelSkin is different. Custom colors are not available.")

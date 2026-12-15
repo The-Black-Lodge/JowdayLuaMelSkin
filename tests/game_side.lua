@@ -84,7 +84,7 @@ local function start(change)
         end
         return frames
     end
-    t.game, t.melskin, t.config = game, melskin, { enabled = true, all_systems = false }
+    t.game, t.melskin, t.config = game, melskin, { enabled = true }
     t.folder, t.version = parent, "1.23.0"
     if change then change(t) end
     -- As in the game, the files of the mod share only globals. The local variables of main.lua are not in the other files.
@@ -97,10 +97,11 @@ local function start(change)
         on_all_mods_loaded = function(work) work() end,
     }
     env = setmetatable({
-        _PLUGIN = { guid = "Jowday-MacMelSkin", plugins_data_mod_folder_path = parent },
+        _PLUGIN = { guid = "Jowday-LuaMelSkin", plugins_data_mod_folder_path = t.data_folder or parent },
+        io = t.io or io,
         public = {},
         table = envy_table,
-        rom = { game = game, mods = mods, path = { combine = function(a, b) return a .. "/" .. b end, create_directory = function() end }, paths = { plugins_data = function() return t.folder end } },
+        rom = { game = game, mods = mods, path = { combine = function(a, b) return a .. (t.separator or "/") .. b end, create_directory = function() end }, paths = { plugins_data = function() return t.folder end } },
         print = function(text) t.logs[#t.logs + 1] = text end,
         import = function(name) return assert(loadfile(root .. "/src/" .. name, "t", env))() end,
     }, { __index = _G })
@@ -247,16 +248,27 @@ t.run()
 assert(size() == 3 and #t.events == 0 and t.log():find("cannot open the MelSkin file NoSuchDress.png", 1, true))
 print("missing file: ok")
 
--- The mod does nothing if it is off, on Windows, or with a different MelSkin.
-for name, change in pairs({
-    off = function(new) new.config.enabled = false end,
-    windows = function(new) new.folder = "C:/Mods" end,
-}) do
-    t = start(change)
-    t.melskin.ReloadCustomTexture()
-    assert(t.old_calls == 1, name)
+-- The mod works in the same way on Windows, and on Linux, where the game gets Windows paths from Proton.
+clear_cache()
+make_old()
+local function windows(new)
+    new.folder, new.data_folder, new.separator = "C:\\Mods", "C:\\Mods", "\\"
+    new.io = setmetatable({ open = function(path, mode)
+        assert(path:sub(1, 7) == "C:\\Mods" and mode:find("b", 1, true), "each file must be in the data folder and binary")
+        return io.open(parent .. path:sub(8):gsub("\\", "/"), mode)
+    end }, { __index = io })
 end
+t = start(windows)
+assert(t.apply() == red and #t.events == 2 and t.old_calls == 0 and t.log():find("(new)", 1, true))
+t = start(windows)
+assert(t.apply() == red and t.log():find("(from the cache)", 1, true))
+print("Windows paths: ok")
+
+-- The mod does nothing if it is off, or with a different MelSkin.
+t = start(function(new) new.config.enabled = false end)
+t.melskin.ReloadCustomTexture()
+assert(t.old_calls == 1)
 t = start(function(new) new.melskin.ReloadCustomTexture = nil end)
 assert(t.melskin.ReloadCustomTexture == nil and t.log():find("is different", 1, true))
-print("off, Windows, and a different MelSkin: ok")
+print("off, and a different MelSkin: ok")
 clear_cache()

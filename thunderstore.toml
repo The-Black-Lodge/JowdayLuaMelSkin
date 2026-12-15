@@ -4,10 +4,10 @@ schemaVersion = "0.0.1"
 
 [package]
 namespace = "Jowday"
-name = "MacMelSkin"
+name = "LuaMelSkin"
 versionNumber = "0.1.0"
-description = "Makes the custom colors of MelSkin work on a Mac. No other programs are necessary."
-websiteUrl = "https://github.com/The-Black-Lodge/JowdayMacMelSkin"
+description = "Makes the custom colors of MelSkin in Lua, so they also work on Mac and Linux. No other programs are necessary."
+websiteUrl = "https://github.com/The-Black-Lodge/JowdayLuaMelSkin"
 containsNsfwContent = false
 
 [package.dependencies]
