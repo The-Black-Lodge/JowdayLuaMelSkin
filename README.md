@@ -1,8 +1,8 @@
 # LuaMelSkin
 
-Allows zerp's [MelSkin](https://thunderstore.io/c/hades-ii/p/zerp/MelSkin/) mod to work on Linux and macOS. Depends on MelSkin.
+Allows zerp's [MelSkin](https://thunderstore.io/c/hades-ii/p/zerp/MelSkin/) mod to work on Linux and macOS. Depends on MelSkin. Verified in Windows, Linux (Ubuntu), and macOS.
 
-The original calls a Windows executable to generate skins. This mod overrides MelSkin's `ReloadCustomTexture` function. This will work in Windows as well, but if you're already on Windows and happy with MelSkin, this won't do much for you.
+MelSkin calls a Windows executable to generate skins (which obviously won't work on Linux/macOS). This mod overrides the `ReloadCustomTexture` function to call a Lua-only implementation. This works in Windows as well, but if you're already on Windows and happy with MelSkin, this won't do much for you.
 
 AI disclaimer:
 - [x] Code/Boilerplate: Yes
