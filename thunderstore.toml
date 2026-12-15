@@ -6,7 +6,7 @@ schemaVersion = "0.0.1"
 namespace = "Jowday"
 name = "LuaMelSkin"
 versionNumber = "0.1.0"
-description = "Makes the custom colors of MelSkin in Lua, so they also work on Mac and Linux. No other programs are necessary."
+description = "Lua implemention of MelSkin, allowing macOS and Linux functionality."
 websiteUrl = "https://github.com/The-Black-Lodge/JowdayLuaMelSkin"
 containsNsfwContent = false
 
@@ -38,4 +38,4 @@ repository = "https://thunderstore.io"
 communities = [ "hades-ii", ]
 
 [publish.categories]
-hades-ii = [ "mods", ]
+hades-ii = [ "mods", "ai-generated"]
