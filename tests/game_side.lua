@@ -33,7 +33,7 @@ local function sum(bytes)
     return ("%08x"):format(b * 65536 + a)
 end
 
-local PARTS = { "None", "dress", "dress-bright", "hair", "arm" }
+local PARTS = { "None", "dress", "dress-bright", "hair", "arm", "crown", "feet" }
 local function cache_file(name) return parent .. "/" .. name .. ".cache" end
 local function package_name(number) return ("package-%02d"):format(number) end
 local function clear_cache()
@@ -56,6 +56,7 @@ local function start(change)
     t.melskin_config = {
         custom_dress = true, custom_dress_color = true, dresscolor = { r = 200, g = 30, b = 30 }, custom_dress_base = "None",
         custom_hair_color = true, haircolor = { r = 40, g = 200, b = 90 }, custom_arm_color = false, arm_hue = 0, bright_dress = false,
+        custom_crown_color = false, crown_hue = 0, custom_feet_color = false, feet_hue = 0,
     }
     local game = { ["zerp-MelSkin"] = melskin }
     function game.thread(work)
@@ -85,7 +86,7 @@ local function start(change)
         return frames
     end
     t.game, t.melskin, t.config = game, melskin, { enabled = true }
-    t.folder, t.version = parent, "1.23.0"
+    t.folder, t.version = parent, "1.24.0"
     if change then change(t) end
     -- As in the game, the files of the mod share only globals. The local variables of main.lua are not in the other files.
     local env
@@ -157,6 +158,10 @@ for name, change in pairs({
     hair = function(c) c.haircolor.b = 91 end,
     bright = function(c) c.bright_dress = true end,
     arm = function(c) c.custom_arm_color = true end,
+    crown = function(c) c.custom_crown_color = true end,
+    ["crown hue"] = function(c) c.custom_crown_color, c.crown_hue = true, 40 end,
+    feet = function(c) c.custom_feet_color = true end,
+    ["feet hue"] = function(c) c.custom_feet_color, c.feet_hue = true, 40 end,
     ["no hair"] = function(c) c.custom_hair_color = false end,
     ["base dress"] = function(c) c.custom_dress_color, c.custom_dress_base = false, "Azure" end,
 }) do
@@ -165,6 +170,16 @@ for name, change in pairs({
 end
 os.remove(cache_file("Azure"))
 print("cache miss: ok")
+
+-- All the layers of MelSkin 1.24.0. Before compression, the pixels of this package are the same as the custom.png that
+-- colormap.py of MelSkinHelper 0.3.0 makes with Pillow 11.3.0 (compared on 2026-12-17).
+t = start(function(new)
+    local c = new.melskin_config
+    c.bright_dress, c.custom_arm_color, c.arm_hue = true, true, 90
+    c.custom_crown_color, c.crown_hue, c.custom_feet_color, c.feet_hue = true, 200, true, 300
+end)
+assert(sum(t.apply()) == "368a9c0d", "the package with all the layers is different from before")
+print("all layers: ok")
 
 -- Cache: a damaged file is ignored and made again.
 local function damage(bytes)
@@ -197,7 +212,7 @@ print("damaged cache: ok")
 
 -- Cache: a new version of MelSkin makes the parts and the package again.
 local old_part = read(cache_file("None"))
-t = start(function(new) new.version = "1.24.0" end)
+t = start(function(new) new.version = "1.25.0" end)
 assert(t.apply() == red and t.log():find("(new)", 1, true) and read(cache_file("None")) ~= old_part)
 print("new MelSkin version: ok")
 

@@ -13,7 +13,7 @@ local SIZE = 512
 local MIPS = 6
 -- Change this number when the same options give a different package, or when the data of a part changes. Then the files
 -- in the cache are not used again.
-local FORMAT = 1
+local FORMAT = 2
 local function no_pause() end
 
 -- ---- Bytes ----
@@ -174,15 +174,19 @@ end
 -- ---- PNG ----
 
 -- Reads a 512 x 512 RGBA PNG, the only type that MelSkin has. Returns its pixels as text, four bytes for each pixel.
-local function read_png(data, pause)
+-- Returns the pixels of a 512 x 512 PNG file with 8 bits for each value: 4 bytes for each pixel (RGBA), or 1 byte if
+-- `gray` is true. A gray image is only for a mask.
+local function read_png(data, pause, gray)
     if data:sub(1, 8) ~= "\137PNG\r\n\26\n" then error("not a PNG file") end
     local at, parts = 9, {}
+    local step = gray and 1 or 4
     while at < #data do
         local length, kind = be32(data, at), data:sub(at + 4, at + 7)
         if kind == "IHDR" then
             local depth, color, _, _, interlace = byte(data, at + 16, at + 20)
-            if be32(data, at + 8) ~= SIZE or be32(data, at + 12) ~= SIZE or depth ~= 8 or color ~= 6 or interlace ~= 0 then
-                error("the PNG is not a 512 x 512 RGBA image")
+            if be32(data, at + 8) ~= SIZE or be32(data, at + 12) ~= SIZE or depth ~= 8 or color ~= (gray and 0 or 6)
+                or interlace ~= 0 then
+                error(gray and "the PNG is not a 512 x 512 gray image" or "the PNG is not a 512 x 512 RGBA image")
             end
         elseif kind == "IDAT" then
             parts[#parts + 1] = data:sub(at + 8, at + 7 + length)
@@ -191,7 +195,7 @@ local function read_png(data, pause)
     end
 
     local raw, count = inflate(concat(parts), 3, pause) -- 3: after the two zlib header bytes
-    local stride = SIZE * 4
+    local stride = SIZE * step
     if count ~= (stride + 1) * SIZE then error("the PNG has an incorrect size") end
     local rows, above = {}, {}
     for i = -3, stride do above[i] = 0 end
@@ -201,13 +205,13 @@ local function read_png(data, pause)
         for i = 1, stride do
             local value = raw[start + i]
             if filter == 1 then
-                value = value + row[i - 4]
+                value = value + row[i - step]
             elseif filter == 2 then
                 value = value + above[i]
             elseif filter == 3 then
-                value = value + floor((row[i - 4] + above[i]) / 2)
+                value = value + floor((row[i - step] + above[i]) / 2)
             elseif filter == 4 then
-                local a, b, c = row[i - 4], above[i], above[i - 4]
+                local a, b, c = row[i - step], above[i], above[i - step]
                 local pa, pb, pc = b - c, a - c, a + b - c - c
                 if pa < 0 then pa = -pa end
                 if pb < 0 then pb = -pb end
@@ -242,29 +246,43 @@ local function gradient(middle, color)
     end
 end
 
--- Returns a function that moves the hue of a color.
+-- Returns a function that moves the hue of a color. The steps are the same as colorsys.rgb_to_hsv and hsv_to_rgb in
+-- Python, in the same order, so the floating point results are also the same. Each value is then cut to an integer, as
+-- int() does. Thus a gray pixel can also change by 1.
 local function hue_shift(degrees)
-    return function(r, g, b)
-        local high, low = math.max(r, g, b), math.min(r, g, b)
-        if high == low then return r, g, b end
-        local range, hue = high - low
-        if r == high then
-            hue = (g - b) / range
-        elseif g == high then
-            hue = 2 + (b - r) / range
-        else
-            hue = 4 + (r - g) / range
+    degrees = degrees < 0 and -floor(-degrees) or floor(degrees)
+    local shift = ((degrees + 360) % 360) / 360
+    local max, min = math.max, math.min
+    return function(red, green, blue)
+        local r, g, b = red / 255, green / 255, blue / 255
+        local high, low = max(r, g, b), min(r, g, b)
+        if low == high then
+            local v = floor(high * 255)
+            return v, v, v
         end
-        hue = (hue + degrees / 60) % 6
-        local step = floor(hue)
-        local up = floor(low + range * (hue - step))
-        local down = floor(high - range * (hue - step))
-        if step == 0 then return high, up, low end
-        if step == 1 then return down, high, low end
-        if step == 2 then return low, high, up end
-        if step == 3 then return low, down, high end
-        if step == 4 then return up, low, high end
-        return high, low, down
+        local range = high - low
+        local s = range / high
+        local rc, gc, bc = (high - r) / range, (high - g) / range, (high - b) / range
+        local h
+        if r == high then
+            h = bc - gc
+        elseif g == high then
+            h = 2.0 + rc - bc
+        else
+            h = 4.0 + gc - rc
+        end
+        h = ((h / 6.0) % 1.0 + shift) % 1
+        local i = floor(h * 6.0)
+        local f = (h * 6.0) - i
+        local p, q, t = high * (1.0 - s), high * (1.0 - s * f), high * (1.0 - s * (1.0 - f))
+        i = i % 6
+        if i == 0 then r, g, b = high, t, p
+        elseif i == 1 then r, g, b = q, high, p
+        elseif i == 2 then r, g, b = p, high, t
+        elseif i == 3 then r, g, b = p, q, high
+        elseif i == 4 then r, g, b = t, p, high
+        else r, g, b = high, p, q end
+        return floor(r * 255), floor(g * 255), floor(b * 255)
     end
 end
 
@@ -405,9 +423,21 @@ local function make_base(png, pause)
 end
 
 -- Makes the data of a layer: for each block that has a visible pixel, its number (2 bytes) and its pixels (64 bytes).
+-- If there is a mask (a gray PNG), its values replace the alpha values of the layer, as putalpha does in Python.
 local LAYER_STEP = 66
-local function make_layer(png, pause)
+local function make_layer(png, pause, mask)
     local pixels, parts = read_png(png, pause), {}
+    if mask then
+        local alpha, mixed = read_png(mask, pause, true), {}
+        for at = 1, SIZE * SIZE, 4096 do
+            local values = { byte(pixels, at * 4 - 3, (at + 4095) * 4) }
+            local a = { byte(alpha, at, at + 4095) }
+            for i = 1, #a do values[i * 4] = a[i] end
+            mixed[#mixed + 1] = to_text(values, #values)
+            pause()
+        end
+        pixels = concat(mixed)
+    end
     for number = 0, (SIZE / 4) ^ 2 - 1 do
         local p = read_block(pixels, SIZE, number)
         for i = 4, 64, 4 do
@@ -436,6 +466,11 @@ local function split_base(data)
     return base
 end
 
+-- Divides by 255 as Pillow does: ((x >> 8) + x) >> 8.
+local function div255(x)
+    return floor((floor(x / 256) + x) / 256)
+end
+
 -- Puts a layer on the blocks. `recolor` changes each color of the layer first. `blocks` gets the blocks that change.
 local function add_layer(blocks, base, layer, recolor, pause)
     for at = 1, #layer, LAYER_STEP do
@@ -449,14 +484,15 @@ local function add_layer(blocks, base, layer, recolor, pause)
         for i = 1, 61, 4 do
             local a = over_p[i + 3]
             if a > 0 then
+                -- The integer steps of alpha_composite in Pillow (libImaging/AlphaComposite.c), with 7 extra bits.
                 local r, g, b = recolor(over_p[i], over_p[i + 1], over_p[i + 2])
-                local below = p[i + 3] * (255 - a)
-                local total = a * 255 + below
-                local over, under = a * 255 / total, below / total
-                p[i] = floor(r * over + p[i] * under + 0.5)
-                p[i + 1] = floor(g * over + p[i + 1] * under + 0.5)
-                p[i + 2] = floor(b * over + p[i + 2] * under + 0.5)
-                p[i + 3] = floor(total / 255 + 0.5)
+                local total = a * 255 + p[i + 3] * (255 - a)
+                local over = floor(a * 8323200 / total) -- 8323200 = 255 * 255 * 128
+                local under = 32640 - over -- 32640 = 255 * 128
+                p[i] = floor(div255(r * over + p[i] * under + 16384) / 128)
+                p[i + 1] = floor(div255(g * over + p[i + 1] * under + 16384) / 128)
+                p[i + 2] = floor(div255(b * over + p[i + 2] * under + 16384) / 128)
+                p[i + 3] = div255(total + 128)
             end
         end
         if at % (LAYER_STEP * 64) == 1 then pause() end
@@ -515,35 +551,48 @@ end
 -- store (optional) keeps the parts between two starts of the game: store.load(name, pause) returns the data of a part or
 -- nil, and store.save(name, data, pause) keeps it.
 --
--- A part is the data that make_base or make_layer makes from a PNG file. It does not change with the colors. The mod
--- keeps each part in memory: 1.7 MB for a base dress, and 0.1 MB for a layer.
+-- A part is the data that make_base or make_layer makes from one or two PNG files. It does not change with the colors.
+-- The mod keeps each part in memory: 1.7 MB for a base dress, and 0.1 MB for a layer. store gets the list of the files
+-- too, so it can find out if they changed.
 local parts = {}
-local function part(name, make, read_file, pause, store)
+local function part(name, files, make, read_file, pause, store)
     if not parts[name] then
-        local data = store and store.load(name, pause)
+        local data = store and store.load(name, files, pause)
         if not data then
-            data = make(read_file(name .. ".png"), pause)
-            if store then store.save(name, data, pause) end
+            data = make(read_file(files[1]), pause, files[2] and read_file(files[2]))
+            if store then store.save(name, files, data, pause) end
         end
         parts[name] = make == make_base and split_base(data) or data
     end
     return parts[name]
 end
 
--- options: base (the name of a dress, or nil), dress and hair ({ r, g, b } or nil), bright, arm (degrees or nil).
--- Returns the name of the base dress, and a list of layers with their names and colors.
+-- The layers, in the order of MelSkin 1.24.0: the gradients (dress, hair), then the hue changes (arm, crown), then the
+-- hue changes with a mask (feet). Each layer has the name of its part and its files.
+local LAYERS = {
+    dress = { "dress.png" },
+    ["dress-bright"] = { "dress-bright.png" },
+    hair = { "hair.png" },
+    arm = { "arm.png" },
+    crown = { "crown.png" },
+    feet = { "None.png", "feet_mask.png" },
+}
+
+-- options: base (the name of a dress, or nil), dress and hair ({ r, g, b } or nil), bright, and arm, crown and feet
+-- (degrees or nil). Returns the name of the base dress, and a list of layers with their names and colors.
 local function plan(options)
     local layers = {}
+    local function add(name, color, recolor)
+        layers[#layers + 1] = { name = name, files = LAYERS[name], color = color, recolor = recolor }
+    end
     if options.dress then
         local name, middle = "dress", 110
         if options.bright then name, middle = "dress-bright", 130 end
-        layers[#layers + 1] = { name = name, color = concat(options.dress, ","), recolor = gradient(middle, options.dress) }
+        add(name, concat(options.dress, ","), gradient(middle, options.dress))
     end
-    if options.hair then
-        layers[#layers + 1] = { name = "hair", color = concat(options.hair, ","), recolor = gradient(166, options.hair) }
-    end
-    if options.arm then
-        layers[#layers + 1] = { name = "arm", color = tostring(options.arm), recolor = hue_shift(options.arm) }
+    if options.hair then add("hair", concat(options.hair, ","), gradient(166, options.hair)) end
+    for _, name in ipairs({ "arm", "crown", "feet" }) do
+        if options[name] then add(name, tostring(options[name]), hue_shift(options[name])) end
     end
     return options.base or "None", layers
 end
@@ -554,7 +603,7 @@ local function key(options, stamp)
     local words = { "package", FORMAT, base, stamp(base .. ".png") }
     for _, layer in ipairs(layers) do
         words[#words + 1] = layer.name .. "=" .. layer.color
-        words[#words + 1] = stamp(layer.name .. ".png")
+        for _, file in ipairs(layer.files) do words[#words + 1] = stamp(file) end
     end
     return concat(words, " ")
 end
@@ -563,9 +612,9 @@ end
 local function build(options, read_file, pause, store)
     pause = pause or no_pause
     local base_name, layers = plan(options)
-    local base, blocks = part(base_name, make_base, read_file, pause, store), {}
+    local base, blocks = part(base_name, { base_name .. ".png" }, make_base, read_file, pause, store), {}
     for _, layer in ipairs(layers) do
-        add_layer(blocks, base, part(layer.name, make_layer, read_file, pause, store), layer.recolor, pause)
+        add_layer(blocks, base, part(layer.name, layer.files, make_layer, read_file, pause, store), layer.recolor, pause)
     end
 
     local full_size, textures, size = blocks, {}, SIZE
@@ -592,8 +641,10 @@ end
 
 -- Makes the parts before they are necessary, so the first change of color is quick.
 local function prepare(read_file, pause, store)
-    part("None", make_base, read_file, pause, store)
-    for _, name in ipairs({ "dress", "dress-bright", "hair", "arm" }) do part(name, make_layer, read_file, pause, store) end
+    part("None", { "None.png" }, make_base, read_file, pause, store)
+    for _, name in ipairs({ "dress", "dress-bright", "hair", "arm", "crown", "feet" }) do
+        part(name, LAYERS[name], make_layer, read_file, pause, store)
+    end
 end
 
 return { build = build, prepare = prepare, key = key, FORMAT = FORMAT, PACKAGE_SIZE = 350883 }

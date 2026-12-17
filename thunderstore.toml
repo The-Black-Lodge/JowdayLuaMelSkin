@@ -14,7 +14,7 @@ containsNsfwContent = false
 LuaENVY-ENVY = "1.2.0"
 SGG_Modding-Chalk = "2.1.1"
 SGG_Modding-ModUtil = "4.0.1"
-zerp-MelSkin = "1.23.0"
+zerp-MelSkin = "1.24.0"
 
 [build]
 icon = "./icon.png"

@@ -1,4 +1,4 @@
--- Builds one package outside the game: lua5.2 tests/run.lua DATA-FOLDER OUTPUT-FOLDER [base=Azure] [dress=r,g,b] [hair=r,g,b] [arm=degrees] [bright=1]
+-- Builds one package outside the game: lua5.2 tests/run.lua DATA-FOLDER OUTPUT-FOLDER [base=Azure] [dress=r,g,b] [hair=r,g,b] [arm=degrees] [crown=degrees] [feet=degrees] [bright=1]
 local data, out = arg[1], arg[2]
 local colormap = dofile((arg[0]:match("^(.*)/tests/[^/]*$") or ".") .. "/src/colormap.lua")
 local options = {}
@@ -7,7 +7,7 @@ for i = 3, #arg do
     if key == "dress" or key == "hair" then
         local r, g, b = value:match("^(%d+),(%d+),(%d+)$")
         value = { tonumber(r), tonumber(g), tonumber(b) }
-    elseif key == "arm" then
+    elseif key == "arm" or key == "crown" or key == "feet" then
         value = tonumber(value)
     end
     options[key] = value

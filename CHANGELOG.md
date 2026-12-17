@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Works with MelSkin 1.24.0: the crown and feet colors
+- Needs MelSkin 1.24.0 or later
+- The colors are now the same as the colors that MelSkin makes on Windows. Before, some values were different by 1
+- The mod makes its cache again one time, because the colors changed
+
 ## [0.1.0] - 2026-12-15
 
 - First prototype

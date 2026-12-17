@@ -52,6 +52,8 @@ local function current_options()
         dress = melskin.custom_dress and melskin.custom_dress_color and color(melskin.dresscolor) or nil,
         hair = melskin.custom_hair_color and color(melskin.haircolor) or nil,
         arm = melskin.custom_arm_color and melskin.arm_hue or nil,
+        crown = melskin.custom_crown_color and melskin.crown_hue or nil,
+        feet = melskin.custom_feet_color and melskin.feet_hue or nil,
         bright = melskin.bright_dress,
     }
 end
@@ -69,12 +71,14 @@ local function stamp(name)
     return ("%s/%s/%d"):format(name, plugin and plugin.version or "?", size)
 end
 
-local function part_key(name)
-    return "part " .. colormap.FORMAT .. " " .. stamp(name .. ".png")
+local function part_key(files)
+    local words = { "part", colormap.FORMAT }
+    for _, file in ipairs(files) do words[#words + 1] = stamp(file) end
+    return (table.rawconcat or table.concat)(words, " ")
 end
 local store = {
-    load = function(name, pause) return cache.load(name, part_key(name), pause) end,
-    save = function(name, data, pause) return cache.save(name, part_key(name), data, pause) end,
+    load = function(name, files, pause) return cache.load(name, part_key(files), pause) end,
+    save = function(name, files, data, pause) return cache.save(name, part_key(files), data, pause) end,
 }
 
 -- ---- The work ----
