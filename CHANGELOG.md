@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-17
+
 - Works with MelSkin 1.24.0: the crown and feet colors
 - Needs MelSkin 1.24.0 or later
 - The colors are now the same as the colors that MelSkin makes on Windows. Before, some values were different by 1
@@ -18,6 +20,7 @@
 - A change of map does not stop the work
 - The name is now LuaMelSkin. The mod works on each system, and the `all_systems` option is gone
 
-[unreleased]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.1...HEAD
+[unreleased]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.2...HEAD
+[0.1.2]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.1...0.1.2
 [0.1.1]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/3ec0d52420c667dd21469a98862e84a4a7f6d94c...0.1.0
