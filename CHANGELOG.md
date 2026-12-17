@@ -7,6 +7,8 @@
 - The colors are now the same as the colors that MelSkin makes on Windows. Before, some values were different by 1
 - The mod makes its cache again one time, because the colors changed
 
+## [0.1.1] - 2026-12-17
+
 ## [0.1.0] - 2026-12-15
 
 - First prototype
@@ -16,5 +18,6 @@
 - A change of map does not stop the work
 - The name is now LuaMelSkin. The mod works on each system, and the `all_systems` option is gone
 
-[unreleased]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.0...HEAD
+[unreleased]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.1...HEAD
+[0.1.1]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/3ec0d52420c667dd21469a98862e84a4a7f6d94c...0.1.0
