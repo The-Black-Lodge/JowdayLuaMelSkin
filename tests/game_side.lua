@@ -279,6 +279,26 @@ t = start(windows)
 assert(t.apply() == red and t.log():find("(from the cache)", 1, true))
 print("Windows paths: ok")
 
+-- MelSkin 1.25.0 and later: after the package loads, the laurel cinders get the hue of the crown in the next frame.
+local function cinders(new)
+    new.melskin.OnRenderOnce = {}
+    new.melskin.UpdateCustomLaurelHue = function() end
+end
+local function queued_hue(t)
+    local calls = t.melskin.OnRenderOnce
+    assert(#calls == 1 and calls[1][1] == t.melskin.UpdateCustomLaurelHue and calls[1].n == 2)
+    return calls[1][2]
+end
+t = start(function(new) cinders(new) new.melskin_config.custom_crown_color, new.melskin_config.crown_hue = true, 90 end)
+t.apply()
+assert(queued_hue(t) == 0.25)
+t = start(cinders)
+assert(t.apply() == red and queued_hue(t) == 0)
+t = start(function(new) cinders(new) new.melskin_config.custom_dress_color, new.melskin_config.custom_dress_base = false, "NoSuchDress" end)
+t.apply()
+assert(#t.melskin.OnRenderOnce == 0, "colors that did not change must not change the cinders")
+print("laurel cinders: ok")
+
 -- The mod does nothing if it is off, or with a different MelSkin.
 t = start(function(new) new.config.enabled = false end)
 t.melskin.ReloadCustomTexture()

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Works with MelSkin 1.25.0: when the colors change, the burning laurel crown gets the crown hue. On macOS, this needs a Hell2Pomegranate version with the MelSkin 1.25.0 patch
+
 ## [0.1.2] - 2026-12-17
 
 - Works with MelSkin 1.24.0: the crown and feet colors

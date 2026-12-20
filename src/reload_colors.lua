@@ -58,6 +58,15 @@ local function current_options()
     }
 end
 
+-- MelSkin 1.25.0 and later give the laurel cinders the hue of the crown. MelSkin does this in the next frame, after it
+-- loads the package. Older versions do not have these functions.
+local function set_cinder_hue(crown)
+    local melskin = game[MELSKIN]
+    if type(melskin.OnRenderOnce) == "table" and type(melskin.UpdateCustomLaurelHue) == "function" then
+        table.insert(melskin.OnRenderOnce, table.pack(melskin.UpdateCustomLaurelHue, (crown or 0) / 360))
+    end
+end
+
 -- ---- Cache ----
 
 local cache -- opened by install()
@@ -111,9 +120,9 @@ local function start(change)
         end
 
         if change then
-            local key, bytes, made
+            local key, bytes, made, options
             local ok, problem = pcall(function()
-                local options = current_options()
+                options = current_options()
                 key = colormap.key(options, stamp)
                 bytes = cache.load_package(key, pause)
                 if not bytes then
@@ -128,6 +137,7 @@ local function start(change)
                     made and "new" or "from the cache", work, now() - began, longest * 1000))
                 game.UnloadPackages({ Names = { PACKAGE } })
                 game.LoadPackages({ Names = { PACKAGE } })
+                set_cinder_hue(options.crown)
                 slice = now()
                 if made then pcall(cache.save_package, key, bytes, pause) end
             elseif problem ~= STOP then
