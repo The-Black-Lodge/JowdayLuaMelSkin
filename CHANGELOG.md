@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
 - Works with MelSkin 1.25.0: when the colors change, the burning laurel crown gets the crown hue. On macOS, this needs a Hell2Pomegranate version with the MelSkin 1.25.0 patch
 
 ## [0.1.2] - 2026-12-17
@@ -22,7 +24,8 @@
 - A change of map does not stop the work
 - The name is now LuaMelSkin. The mod works on each system, and the `all_systems` option is gone
 
-[unreleased]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.2...HEAD
+[unreleased]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.2.0...HEAD
+[0.2.0]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.2...0.2.0
 [0.1.2]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.1...0.1.2
 [0.1.1]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/The-Black-Lodge/JowdayLuaMelSkin/compare/3ec0d52420c667dd21469a98862e84a4a7f6d94c...0.1.0
